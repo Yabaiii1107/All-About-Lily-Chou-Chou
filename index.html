@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ether — a listening room</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Zen+Old+Mincho:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script>
+try{var t=localStorage.getItem("ether.theme");if(t==="dusk"||t==="night")document.documentElement.dataset.theme=t;}catch(e){}
+</script>
+</head>
+<body>
+<canvas id="sky" aria-hidden="true"></canvas>
+<main>
+  <h1>ether.</h1>
+  <p id="whisper" aria-live="off"></p>
+  <button id="breatheBtn" type="button">Breathe with me</button>
+<div id="breathe" class="breathe hidden" aria-live="polite">
+  <div class="orb" aria-hidden="true"></div>
+  <p id="breathText">breathe in</p>
+</div>
+  <canvas id="viz" aria-hidden="true"></canvas>
+
+  <section class="room" aria-label="Playlist player">
+    <div id="player" class="hidden"></div>
+    <form id="setup" class="setup hidden">
+      <p>Paste the link to your Spotify playlist to open the room.</p>
+      <div class="row">
+        <input id="link" type="text" placeholder="https://open.spotify.com/playlist/…" aria-label="Spotify playlist link" autocomplete="off">
+        <button type="submit">Open the room</button>
+      </div>
+      <p id="err" role="status"></p>
+    </form>
+  </section>
+  <section id="songs" class="songs"></section>
+  <a id="plLink" class="pl-link hidden" href="#" target="_blank" rel="noopener">Open the full playlist on Spotify</a>
+  <section id="meaning" class="meaning hidden" aria-live="polite">
+  <h2 id="mTitle"></h2>
+  <p id="mArtist"></p>
+  <p id="mNote"></p>
+</section>
+  <button id="change" class="change hidden" type="button">Change playlist</button>
+  <div class="themes" role="group" aria-label="Mood">
+  <button class="theme-btn" type="button" data-theme="field">field</button>
+  <button class="theme-btn" type="button" data-theme="dusk">dusk</button>
+  <button class="theme-btn" type="button" data-theme="night">night</button>
+</div>
+<p id="now" aria-hidden="true"></p>
+</main>
+
+<script>
+
+const PLAYLIST_URL = "https://open.spotify.com/playlist/5Eteny0do0H1IaIn6ligWx?si=7n_8BIURS7yc9QTIazGuvQ";
+
+
+const LINES = [
+  "put the headphones on. the room gets quieter.",
+  "somewhere a green field is humming.",
+  "nobody here needs to answer anything.",
+  "let the signal reach you slowly.",
+  "this is a place you can leave and come back to.",
+  "breathe in. the song is already open.",
+  "some things are only felt, never explained."
+];
+
+const $ = id => document.getElementById(id);
+const player = $("player"), setup = $("setup"), change = $("change"), err = $("err");
+
+function parseSpotify(text){
+  const t = (text || "").trim();
+  let m = t.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?(playlist|album|track|artist|show|episode)\/([A-Za-z0-9]+)/);
+  if(!m) m = t.match(/^spotify:(playlist|album|track|artist|show|episode):([A-Za-z0-9]+)$/);
+  return m ? {type:m[1], id:m[2]} : null;
+}
+
+// Spotify iFrame API
+let spApi = null, spPending = null, controller = null;
+window.onSpotifyIframeApiReady = api => { spApi = api; if(spPending) spPending(); };
+
+function showPlayer(p){
+  player.classList.remove("hidden");
+  setup.classList.add("hidden");
+  change.classList.toggle("hidden", !!parseSpotify(PLAYLIST_URL));
+
+  const uri = `spotify:${p.type}:${p.id}`;
+  if(controller){ controller.loadEntity(uri); return; }
+
+  const make = () => {
+    const mount = document.createElement("div");
+    player.innerHTML = "";
+    player.appendChild(mount);
+    spApi.createController(mount, {uri, width:"100%", height:352}, c => {
+      controller = c;
+      c.addListener("playback_started", onTrack);
+      console.log("player ready");
+    });
+  };
+  if(spApi) make();
+  else{
+    spPending = make;
+    if(!document.getElementById("sp-api")){
+      const s = document.createElement("script");
+      s.id = "sp-api"; s.async = true;
+      s.src = "https://open.spotify.com/embed/iframe-api/v1";
+      document.body.appendChild(s);
+    }
+  }
+}
+
+function showSetup(){
+  controller = null;
+  player.classList.add("hidden");
+  player.innerHTML = "";
+  $("meaning").classList.add("hidden");
+  setup.classList.remove("hidden");
+  change.classList.add("hidden");
+  $("link").focus();
+}
+
+function init(){
+  let saved = null;
+  try { saved = localStorage.getItem("ether.playlist"); } catch(e){}
+  const p = parseSpotify(PLAYLIST_URL) || parseSpotify(saved);
+  p ? showPlayer(p) : showSetup();
+}
+
+setup.addEventListener("submit", e => {
+  e.preventDefault();
+  const p = parseSpotify($("link").value);
+  if(!p){ err.textContent = "That doesn't look like a Spotify link. In Spotify, open the playlist, choose Share, then Copy link."; return; }
+  err.textContent = "";
+  try { localStorage.setItem("ether.playlist", $("link").value.trim()); } catch(e){}
+  showPlayer(p);
+});
+
+change.addEventListener("click", () => {
+  try { localStorage.removeItem("ether.playlist"); } catch(e){}
+  showSetup();
+});
+
+// Fading whispers
+const whisper = $("whisper");
+let i = Math.floor(Math.random() * LINES.length);
+function nextLine(){
+  whisper.classList.remove("on");
+  setTimeout(() => {
+    whisper.textContent = LINES[i % LINES.length];
+    i++;
+    whisper.classList.add("on");
+  }, 2500);
+}
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+whisper.textContent = LINES[i++ % LINES.length];
+requestAnimationFrame(() => whisper.classList.add("on"));
+if(!reduce) setInterval(nextLine, 9000);
+
+// Floating particles
+const cv = $("sky"), ctx = cv.getContext("2d");
+let W, H, dots = [], mx = 0, my = 0;
+function resize(){
+  const r = devicePixelRatio || 1;
+  W = cv.width = innerWidth * r; H = cv.height = innerHeight * r;
+  const n = Math.round(Math.min(innerWidth < 600 ? 40 : 90, innerWidth / 14));
+  dots = Array.from({length:n}, () => ({
+    x:Math.random()*W, y:Math.random()*H,
+    r:(Math.random()*2.6+.8)*r,
+    vy:-(Math.random()*.25+.05)*r, vx:(Math.random()-.5)*.15*r,
+    a:Math.random()*.5+.15, p:Math.random()*6.28
+  }));
+}
+addEventListener("resize", resize);
+addEventListener("pointermove", e => { mx = (e.clientX / innerWidth - .5); my = (e.clientY / innerHeight - .5); });
+function frame(t){
+  ctx.clearRect(0,0,W,H);
+  for(const d of dots){
+    if(!reduce){ d.x += d.vx + mx*.3; d.y += d.vy + my*.15; }
+    if(d.y < -10) { d.y = H + 10; d.x = Math.random()*W; }
+    if(d.x < -10) d.x = W + 10; if(d.x > W + 10) d.x = -10;
+    const tw = d.a * (.6 + .4*Math.sin(t/1800 + d.p));
+    const g = ctx.createRadialGradient(d.x,d.y,0,d.x,d.y,d.r*5);
+    g.addColorStop(0,`rgba(230,255,235,${tw})`);
+    g.addColorStop(1,"rgba(230,255,235,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(d.x,d.y,d.r*5,0,6.283); ctx.fill();
+  }
+  requestAnimationFrame(frame);
+}
+resize();
+requestAnimationFrame(frame);
+
+// Mood themes
+const THEMES = ["field","dusk","night"];
+function setTheme(t){
+  document.documentElement.dataset.theme = t;
+  document.querySelectorAll(".theme-btn").forEach(b =>
+    b.setAttribute("aria-pressed", b.dataset.theme === t));
+  try { localStorage.setItem("ether.theme", t); } catch(e){}
+}
+document.querySelectorAll(".theme-btn").forEach(b =>
+  b.addEventListener("click", () => setTheme(b.dataset.theme)));
+let savedTheme = null;
+try { savedTheme = localStorage.getItem("ether.theme"); } catch(e){}
+setTheme(THEMES.includes(savedTheme) ? savedTheme : "field");
+
+// Click ripples
+function ripple(x, y){
+  const r = document.createElement("div");
+  r.className = "ripple";
+  r.style.left = x + "px";
+  r.style.top = y + "px";
+  r.addEventListener("animationend", () => r.remove());
+  document.body.appendChild(r);
+}
+addEventListener("pointerdown", e => {
+  if(reduce) return;                               // respect reduced-motion settings
+  if(e.target.closest("button, input, a")) return; // no ripples on controls
+  ripple(e.clientX, e.clientY);
+  setTimeout(() => ripple(e.clientX, e.clientY), 250); // second, softer ring
+});
+
+// Mini visualizer (decorative, not tied to the audio)
+const vz = $("viz"), vctx = vz.getContext("2d");
+const BARS = 28;
+function sizeViz(){
+  const r = devicePixelRatio || 1;
+  vz.width = vz.clientWidth * r;
+  vz.height = vz.clientHeight * r;
+}
+sizeViz();
+addEventListener("resize", sizeViz);
+
+function drawViz(t){
+  const w = vz.width, h = vz.height, gap = w / BARS, bw = gap * 0.45, s = t / 1000;
+  vctx.clearRect(0, 0, w, h);
+  for(let k = 0; k < BARS; k++){
+    // two slow waves added together give a gentle, organic motion (0 to 1)
+    const v = (Math.sin(s*1.1 + k*.45) + Math.sin(s*.7 + k*.9) + 2) / 4;
+    const bh = Math.max(bw, v * h * .9);
+    const x = k*gap + (gap - bw)/2, y = (h - bh)/2;
+    vctx.fillStyle = `rgba(223,245,227,${.25 + v*.5})`;
+    vctx.beginPath();
+    if(vctx.roundRect) vctx.roundRect(x, y, bw, bh, bw/2); else vctx.rect(x, y, bw, bh);
+    vctx.fill();
+  }
+  if(!reduce) requestAnimationFrame(drawViz);
+}
+requestAnimationFrame(drawViz);
+
+// "Now" line
+function phraseFor(h){
+  if(h < 5)  return "the quiet hours.";
+  if(h < 8)  return "early light. the field is waking.";
+  if(h < 12) return "morning. the room is open.";
+  if(h < 17) return "afternoon. the signal is soft.";
+  if(h < 21) return "evening. the colors are changing.";
+  return "night. the headphones are on.";
+}
+function updateNow(){
+  const d = new Date();
+  const time = d.toLocaleTimeString([], {hour:"numeric", minute:"2-digit"}).toLowerCase();
+  $("now").textContent = time + ". " + phraseFor(d.getHours());
+}
+updateNow();
+setInterval(updateNow, 20000);
+
+// Breathing guide
+let breathTimer;
+function breatheCycle(){
+  const txt = $("breathText"), orb = document.querySelector(".orb");
+  orb.style.animation = "none"; void orb.offsetWidth; orb.style.animation = ""; // restart in sync
+  txt.textContent = "breathe in";
+  breathTimer = setTimeout(() => {
+    txt.textContent = "breathe out";
+    breathTimer = setTimeout(breatheCycle, 6000);
+  }, 4000);
+}
+$("breatheBtn").addEventListener("click", () => {
+  const box = $("breathe");
+  const open = box.classList.toggle("hidden") === false;
+  $("breatheBtn").textContent = open ? "Stop breathing guide" : "Breathe with me";
+  clearTimeout(breathTimer);
+  if(open) breatheCycle();
+});
+
+// Your songs. Get each ID from Share → Copy Song Link (the part after /track/ and before ?).
+const SONGS = [
+  {
+    id: "1i84eCrJbu0EIP5aWToMMa",
+    title: "Glide (グライド)",
+    artist: "Lily Chou-Chou",
+    note: "'Strip away the noise, the names, and the gravity—let me dissolve into a single clear note that floats forever.' • A plea for simplicity, purity, and weightless escape from tangled emotions—stepping into the 'Ether' where music becomes sanctuary."
+  },
+  {
+    id: "4cu0SWN5zrbrgcPWx8r2nj",
+    title: "Arabesque (アラベスク)",
+    artist: "Lily Chou-Chou",
+    note: "'Beneath a blue that never ends, I trade my heavy name for wind and salt, praying the tide washes away everything I could not survive.'  A prayer-like opening written in Okinawan dialect that reaches toward the sky and sea, expressing a fragile yearning for spiritual rebirth and peace away from earthly cruelty."
+    
+  },
+  {
+    id: "53DcYW9ZNNUiTGRkuJ4LCz",
+    title: "Ai no Jikken (愛の実験)",
+    artist: "Lily Chou-Chou",
+    note: "'We break the glass just to see how the light fractures, calling the sharp edges proof that we can still feel.' Captures the overwhelming rush of adolescent desire, vulnerability, and bodily awakening where beauty and danger blur together."
+  },
+  {
+    id: "5SUkmhnfVhIP7ACkB9S2ZW",
+    title: "Erotic (エロティック)",
+    artist: "Lily Chou-Chou",
+    note: "Another note."
+  },
+  {
+    id: "2UYI1b74b40ZnUoxebfzfx",
+    title: "Kaifukusuru Kizu (回復する傷)",
+    artist: "Lily Chou-Chou",
+    note: "'Even without words, the silence remembers where it hurt—and softly teaches the skin how to mend.' A quiet instrumental meditation on pain that slowly closes over time, acknowledging that scars remain even as the heart learns to breathe again."
+  },
+  {
+    id: "2quIkzNFdg7jOyR0qx6zTi",
+    title: "Tobenai Tsubasa (飛べない翼)",
+    artist: "Lily Chou-Chou",
+    note: "'Look up at the crows cutting open the sky; my shoulders ache with feathers that were never meant to leave the ground.' Speaks directly to feeling trapped in a harsh world—possessing dreams of freedom while being weighed down by reality and helplessness."
+  },
+  {
+    id: "6Iaqy6bmaVkDVvDub3PcnV",
+    title: "Houwa (飽和)",
+    artist: "Lily Chou-Chou",
+    note: "'Every drop of rain fell into the same small cup until the water forgot how to hold its shape.' Describes emotional overload—when sadness, noise, and pressure build up until the mind goes numb or spills over."
+  },
+  {
+    id: "1amW4kojcbdTIqbNusxSpD",
+    title: "Kyoumei (Kuukyo na Ishi) [共鳴（空虚な石）]",
+    artist: "Lily Chou-Chou",
+    note: "'Two empty stones thrown into the dark, ringing out the same lonely note just to know they are not alone.' Examines loneliness and the desperate search for someone on the same frequency—two hollow hearts echoing back each other's isolation."
+  },
+  {
+    id: "78WpwrNcc7muwXaWJE2qng",
+    title: "Hikousen (飛行船)",
+    artist: "Lily Chou-Chou",
+    note: "'I am a paper vessel drifting over a gray town, close enough to hear the noise, far enough that nothing can touch me.' Reflects a detached, floating sensation—watching life pass by from a distance while longing to drift above pain and expectation."
+  },
+];
+
+function buildSongs(){
+  const box = $("songs");
+  const players = [];
+  const make = () => {
+    SONGS.forEach((s, i) => {
+      const card = document.createElement("article"); card.className = "song";
+      const h = document.createElement("h2"); h.textContent = s.title;
+      const by = document.createElement("p"); by.className = "by"; by.textContent = s.artist;
+      const mount = document.createElement("div");
+      const note = document.createElement("p"); note.className = "note hidden"; note.textContent = s.note;
+      card.append(h, by, mount, note);
+      box.appendChild(card);
+      spApi.createController(mount, {uri:`spotify:track:${s.id}`, width:"100%", height:152}, c => {
+        players[i] = c;
+        c.addListener("playback_started", () => {
+          note.classList.remove("hidden");                                  // show this song's note
+          players.forEach((o, j) => { if(o && j !== i) o.pause(); });       // pause the others
+        });
+      });
+    });
+  };
+  if(spApi) make();
+  else{
+    spPending = make;
+    if(!document.getElementById("sp-api")){
+      const sc = document.createElement("script");
+      sc.id = "sp-api"; sc.async = true;
+      sc.src = "https://open.spotify.com/embed/iframe-api/v1";
+      document.body.appendChild(sc);
+    }
+  }
+}
+// Fallback: read the song from Spotify's raw player messages (undocumented)
+let lastUri = "";
+addEventListener("message", ev => {
+  if(ev.origin !== "https://open.spotify.com") return;
+  const p = ev.data && ev.data.payload;
+  const uri = p && p.playingURI;
+  if(!uri || uri === lastUri) return;
+  lastUri = uri;
+  console.log("raw:", uri);
+  onTrack({data:{playingURI:uri}});
+});
+
+// Playlist link button
+const pl = parseSpotify(PLAYLIST_URL);
+if(pl){
+  $("plLink").href = `https://open.spotify.com/${pl.type}/${pl.id}`;
+  $("plLink").classList.remove("hidden");
+}
+buildSongs();
+
+</script>
+</body>
+</html>
